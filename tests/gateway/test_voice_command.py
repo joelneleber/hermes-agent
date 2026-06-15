@@ -1,5 +1,6 @@
 """Tests for the /voice command and auto voice reply in the gateway."""
 
+import asyncio
 import importlib.util
 import json
 import os
@@ -1196,6 +1197,27 @@ class TestDiscordVoiceChannelMethods:
         adapter = self._make_adapter()
         adapter._allowed_user_ids = {"99"}
         assert adapter._is_allowed_user("42") is False
+
+
+    @pytest.mark.asyncio
+    async def test_voice_listen_loop_transcribes_non_allowlisted_call_participant(self):
+        """Voice auth is join-scoped: once joined, hear everyone in the call."""
+        adapter = self._make_adapter()
+        receiver = MagicMock()
+        receiver._running = True
+        receiver.check_silence.side_effect = [
+            [(42, b"\x00" * 96000)],
+            asyncio.CancelledError(),
+        ]
+        adapter._voice_receivers[111] = receiver
+        adapter._allowed_user_ids = {"99"}
+        adapter._process_voice_input = AsyncMock(side_effect=asyncio.CancelledError())
+        adapter._is_allowed_user = MagicMock(return_value=False)
+
+        await adapter._voice_listen_loop(111)
+
+        adapter._is_allowed_user.assert_not_called()
+        adapter._process_voice_input.assert_awaited_once_with(111, 42, b"\x00" * 96000)
 
     @pytest.mark.asyncio
     async def test_process_voice_input_success(self):

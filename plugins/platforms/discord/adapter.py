@@ -186,6 +186,11 @@ class VoiceReceiver:
 
     def __init__(self, voice_client, allowed_user_ids: set = None):
         self._vc = voice_client
+        # Text/slash command authorization may restrict who is allowed to
+        # control the bot, but an authorized voice session should transcribe
+        # every human participant in the channel. Keep this optional set only
+        # for backward-compatible tests/diagnostics; do not use it to drop
+        # voice participants.
         self._allowed_user_ids = allowed_user_ids or set()
         self._running = False
 
@@ -448,15 +453,14 @@ class VoiceReceiver:
             if not channel:
                 return 0
             bot_id = self._vc.user.id if self._vc.user else 0
-            allowed = self._allowed_user_ids
             candidates = [
                 m.id for m in channel.members
-                if m.id != bot_id and (not allowed or str(m.id) in allowed)
+                if m.id != bot_id and not getattr(m, "bot", False)
             ]
             if len(candidates) == 1:
                 uid = candidates[0]
                 self._ssrc_to_user[ssrc] = uid
-                logger.info("Auto-mapped ssrc=%d -> user=%d (sole allowed member)", ssrc, uid)
+                logger.info("Auto-mapped ssrc=%d -> user=%d (sole human voice member)", ssrc, uid)
                 return uid
         except Exception:
             pass
@@ -2382,17 +2386,11 @@ class DiscordAdapter(BasePlatformAdapter):
                         pass
 
                 completed = receiver.check_silence()
-                # Voice inputs always originate from a specific guild
-                # (guild_id is in scope). Pass it so role checks are
-                # guild-scoped and not cross-guild.
-                _vc_guild = self._client.get_guild(guild_id) if self._client is not None else None
                 for user_id, pcm_data in completed:
-                    if not self._is_allowed_user(
-                        str(user_id),
-                        guild=_vc_guild,
-                        is_dm=False,
-                    ):
-                        continue
+                    # Voice meetings are authorized at join time by the user
+                    # who invokes /voice. Once the bot is in the call, it must
+                    # hear every human participant in that voice channel — not
+                    # just users who can control the bot via text/slash auth.
                     await self._process_voice_input(guild_id, user_id, pcm_data)
         except asyncio.CancelledError:
             pass
